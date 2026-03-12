@@ -1,0 +1,12 @@
+<div class="header">
+    <h1>🎯 LEOXRAT</h1>
+    <div class="user-info">
+        <span>👤 {{ user.email }}</span>
+        <span>🔑 {{ user.api_key }}</span>
+        <span>⏰ {{ user.expired_at.strftime('%Y-%m-%d') }}</span>
+        {% if user.is_owner() %}
+        <span class="badge-owner">👑 OWNER</span>
+        {% endif %}
+        <a href="/logout" class="btn-logout">Logout</a>
+    </div>
+</div>

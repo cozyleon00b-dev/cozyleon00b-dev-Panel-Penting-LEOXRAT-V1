@@ -1,0 +1,193 @@
+<footer class="footer">
+    <div class="footer-content">
+        <div class="footer-brand">
+            <h3>LEOXRAT V1</h3>
+            <p>Made By Leo</p>
+        </div>
+        
+        <div class="footer-stats">
+            <div class="stat-item">
+                <span class="stat-value">99.9%</span>
+                <span class="stat-label">UPTIME</span>
+            </div>
+            <div class="stat-item">
+                <span class="stat-value">v1.0</span>
+                <span class="stat-label">VERSION</span>
+            </div>
+            <div class="stat-item">
+                <span class="stat-value">🔒</span>
+                <span class="stat-label">ENCRYPTED</span>
+            </div>
+        </div>
+        
+        <div class="footer-links">
+            <a href="#" class="footer-link">Terms</a>
+            <a href="#" class="footer-link">Privacy</a>
+            <a href="#" class="footer-link">Contact</a>
+        </div>
+    </div>
+    
+    <div class="footer-bottom">
+        <span>© 2026 LEOXRAT V1. All rights reserved.</span>
+        <span class="status-indicator">
+            <span class="status-dot"></span>
+            All Systems Operational
+        </span>
+    </div>
+</footer>
+
+<style>
+.footer {
+    margin-top: 60px;
+    padding: 40px 30px 20px;
+    background: var(--glass);
+    backdrop-filter: blur(12px);
+    border-top: 2px solid transparent;
+    border-image: linear-gradient(90deg, var(--primary), var(--secondary), var(--tertiary)) 1;
+    border-radius: 40px 40px 0 0;
+    position: relative;
+    overflow: hidden;
+}
+
+.footer::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: radial-gradient(circle at 20% 50%, rgba(0,255,157,0.1) 0%, transparent 50%),
+                radial-gradient(circle at 80% 50%, rgba(0,204,255,0.1) 0%, transparent 50%);
+    pointer-events: none;
+}
+
+.footer-content {
+    max-width: 1200px;
+    margin: 0 auto;
+    position: relative;
+    z-index: 2;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 30px;
+    margin-bottom: 30px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid rgba(0,255,157,0.2);
+}
+
+.footer-brand h3 {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 24px;
+    background: linear-gradient(135deg, var(--primary), var(--secondary), var(--tertiary));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    margin-bottom: 5px;
+}
+
+.footer-brand p {
+    color: rgba(255,255,255,0.5);
+    font-size: 12px;
+    letter-spacing: 2px;
+}
+
+.footer-stats {
+    display: flex;
+    gap: 30px;
+}
+
+.stat-item {
+    text-align: center;
+}
+
+.stat-value {
+    display: block;
+    font-size: 20px;
+    color: var(--primary);
+    font-weight: bold;
+}
+
+.stat-label {
+    color: rgba(255,255,255,0.5);
+    font-size: 12px;
+}
+
+.footer-links {
+    display: flex;
+    gap: 20px;
+}
+
+.footer-link {
+    color: rgba(255,255,255,0.5);
+    text-decoration: none;
+    font-size: 14px;
+    transition: all 0.3s ease;
+    position: relative;
+}
+
+.footer-link:hover {
+    color: var(--primary);
+    text-shadow: 0 0 10px var(--primary);
+}
+
+.footer-link::after {
+    content: '';
+    position: absolute;
+    bottom: -2px;
+    left: 0;
+    width: 0;
+    height: 1px;
+    background: linear-gradient(90deg, var(--primary), var(--secondary));
+    transition: width 0.3s ease;
+}
+
+.footer-link:hover::after {
+    width: 100%;
+}
+
+.footer-bottom {
+    max-width: 1200px;
+    margin: 0 auto;
+    position: relative;
+    z-index: 2;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    color: rgba(255,255,255,0.3);
+    font-size: 12px;
+}
+
+.status-indicator {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.status-dot {
+    width: 8px;
+    height: 8px;
+    background: var(--primary);
+    border-radius: 50%;
+    animation: pulse 2s infinite;
+}
+
+@keyframes pulse {
+    0%, 100% { opacity: 1; box-shadow: 0 0 10px var(--primary); }
+    50% { opacity: 0.5; box-shadow: 0 0 20px var(--primary); }
+}
+
+@media (max-width: 768px) {
+    .footer-content {
+        flex-direction: column;
+        text-align: center;
+    }
+    .footer-stats {
+        justify-content: center;
+    }
+    .footer-bottom {
+        flex-direction: column;
+        gap: 10px;
+        text-align: center;
+    }
+}
+</style>
