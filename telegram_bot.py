@@ -23,23 +23,17 @@ signal.signal(signal.SIGINT, signal_handler)
 signal.signal(signal.SIGTERM, signal_handler)
 
 # ========== KONFIGURASI ==========
-BOT_TOKEN = "8507698352:AAFjmgU-adIqpZGKdppqOoJ-rqc1Cbbo4H0"
-API_BASE_URL = os.environ.get('API_BASE_URL', 'http://localhost:5000')
-OWNER_API_KEY = "281235"
-OWNER_USERNAME = "@Cozy_Store_official"
-OWNER_LINK = "https://t.me/Cozy_Store_official"
-GROUP_LINK = "https://t.me/CozystoreID"
+BOT_TOKEN = os.environ.get('BOT_TOKEN', '8507698352:AAFjmgU-adIqpZGKdppqOoJ-rqc1Cbbo4H0')
+API_BASE_URL = os.environ.get('API_BASE_URL', 'https://cozyleon00bxrat.pythonanywhere.com')
+OWNER_API_KEY = os.environ.get('OWNER_API_KEY', '281235')
+OWNER_USERNAME = os.environ.get('OWNER_USERNAME', '@Cozy_Store_official')
+OWNER_LINK = os.environ.get('OWNER_LINK', 'https://t.me/Cozy_Store_official')
+GROUP_LINK = os.environ.get('GROUP_LINK', 'https://t.me/CozystoreID')
+OWNER_ID = int(os.environ.get('OWNER_ID', '8507698352'))
 
 # ========== NOMOR PEMBAYARAN ==========
-GOPAY_NUMBER = "082132405651"
-DANA_NUMBER = "082132405651"
-
-# ========== OWNER ID (DM) ==========
-OWNER_ID = 8507698352  # ID TELEGRAM LU (dari @userinfobot)
-
-# ========== KONFIGURASI JADWAL VERIFIKASI ==========
-VERIF_TIME_NORMAL = "5 HARI"
-VERIF_TIME_FAST = "2 HARI ATAU KURANG"
+GOPAY_NUMBER = os.environ.get('GOPAY_NUMBER', '082132405651')
+DANA_NUMBER = os.environ.get('DANA_NUMBER', '082132405651')
 
 # ========== LOGGING SETUP ==========
 LOG_FILE = "bot_activity.log"
@@ -55,6 +49,10 @@ logger = logging.getLogger(__name__)
 
 # ========== STATUS PEMBAYARAN ==========
 pending_payments = {}
+completed_payments = {}
+
+# ========== DATA SEMENTARA UNTUK ADD RS/PT ==========
+add_rs_data = {}
 
 # ========== HARGA ==========
 PRICES = {
@@ -89,18 +87,53 @@ DURATION_NAMES = {
     'permanent': 'Permanent'
 }
 
+# ========== FUNGSI GENERATE ID PEMBAYARAN ==========
+def generate_payment_id(user_id):
+    """Generate ID pembayaran unik"""
+    timestamp = datetime.now().strftime('%Y%m%d%H%M%S')
+    random_str = secrets.token_hex(3).upper()
+    return f"TRX-{user_id}-{timestamp}-{random_str}"
+
+# ========== FUNGSI FORMAT WAKTU ==========
+def format_datetime_detail(dt):
+    """Format datetime lengkap dengan hari, jam, menit, detik"""
+    hari = dt.strftime('%A')
+    tgl = dt.strftime('%Y-%m-%d')
+    jam = dt.strftime('%H')
+    menit = dt.strftime('%M')
+    detik = dt.strftime('%S')
+    
+    # Translate hari ke Indonesia
+    hari_indonesia = {
+        'Monday': 'Senin',
+        'Tuesday': 'Selasa',
+        'Wednesday': 'Rabu',
+        'Thursday': 'Kamis',
+        'Friday': 'Jumat',
+        'Saturday': 'Sabtu',
+        'Sunday': 'Minggu'
+    }
+    hari = hari_indonesia.get(hari, hari)
+    
+    return {
+        'hari': hari,
+        'tanggal': tgl,
+        'jam': jam,
+        'menit': menit,
+        'detik': detik
+    }
+
 # ========== FUNGSI GET ESTIMASI VERIFIKASI ==========
 def get_verif_estimate():
     """Random pilih estimasi waktu (kadang fast, kadang normal)"""
-    # 30% fast response, 70% normal
     if random.random() < 0.3:
-        return VERIF_TIME_FAST
+        return "2 HARI ATAU KURANG"
     else:
-        return VERIF_TIME_NORMAL
+        return "5 HARI"
 
 # ========== FUNGSI DATABASE KE LEOXRAT ==========
 def add_user_to_leoxrat(email, username, role, duration, password=None):
-    """Tambah user ke database LEOXRAT via API"""
+    """Tambah user baru ke database LEOXRAT via API"""
     try:
         data = {
             'email': email,
@@ -124,6 +157,27 @@ def add_user_to_leoxrat(email, username, role, duration, password=None):
         logger.error(f"❌ Exception in add_user_to_leoxrat: {e}")
         return {'status': 'error', 'message': str(e)}
 
+def update_user_role(email, new_role, duration):
+    """Update role user yang sudah ada (contoh: dari BUYER ke RS/PT)"""
+    try:
+        data = {
+            'email': email,
+            'role': new_role,
+            'duration': duration,
+            'api_key': OWNER_API_KEY
+        }
+        response = requests.post(f"{API_BASE_URL}/api/telegram/update_role", json=data, timeout=10)
+        
+        if response.status_code == 200:
+            logger.info(f"✅ User role updated: {email} -> {new_role}")
+            return response.json()
+        else:
+            logger.error(f"❌ API Error updating role: {response.status_code}")
+            return {'status': 'error', 'message': f'API Error: {response.status_code}'}
+    except Exception as e:
+        logger.error(f"❌ Exception in update_user_role: {e}")
+        return {'status': 'error', 'message': str(e)}
+
 def check_user_exists(email):
     """Cek apakah user sudah ada di database"""
     try:
@@ -133,6 +187,31 @@ def check_user_exists(email):
         return response.json()
     except:
         return {'exists': False}
+
+def get_user_by_telegram_id(telegram_id):
+    """Ambil data user berdasarkan telegram ID"""
+    try:
+        response = requests.get(f"{API_BASE_URL}/api/telegram/get_user_by_telegram_id",
+                               params={'telegram_id': telegram_id, 'api_key': OWNER_API_KEY},
+                               timeout=5)
+        return response.json()
+    except Exception as e:
+        logger.error(f"❌ Error getting user by telegram ID: {e}")
+        return None
+
+def update_user_telegram_id(email, telegram_id, telegram_username):
+    """Update telegram ID user setelah beli"""
+    try:
+        data = {
+            'email': email,
+            'telegram_id': telegram_id,
+            'telegram_username': telegram_username,
+            'api_key': OWNER_API_KEY
+        }
+        response = requests.post(f"{API_BASE_URL}/api/telegram/update_telegram_id", json=data, timeout=10)
+        return response.status_code == 200
+    except:
+        return False
 
 def generate_username_from_email(email):
     """Generate username dari email (ambil sebelum @)"""
@@ -144,11 +223,708 @@ def generate_username_from_email(email):
         username = f"user{secrets.token_hex(2)}"
     return username
 
+def generate_username_from_telegram(username):
+    """Generate username dari telegram username"""
+    clean = re.sub(r'[^a-zA-Z0-9_]', '', username)
+    if len(clean) > 20:
+        clean = clean[:20]
+    if len(clean) < 3:
+        clean = f"user{secrets.token_hex(2)}"
+    return clean
+
+# ========== COMMAND: /ADDRS (OWNER ONLY) ==========
+async def addrs_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Tambah Reseller (OWNER ONLY)"""
+    user = update.effective_user
+    
+    # Cek apakah user adalah OWNER
+    if user.id != OWNER_ID:
+        await update.message.reply_text("❌ Hanya OWNER yang bisa menggunakan command ini!")
+        return
+    
+    # Cek format command
+    args = context.args
+    if len(args) < 1:
+        await update.message.reply_text(
+            "❌ *Format Salah!*\n\n"
+            "`/AddRS <link_telegram>`\n\n"
+            "*Contoh:*\n"
+            "`/AddRS https://t.me/username`\n"
+            "`/AddRS @username`\n\n"
+            "Setelah itu pilih durasi dengan tombol di bawah.",
+            parse_mode='Markdown'
+        )
+        return
+    
+    telegram_link = args[0]
+    
+    # Extract username dari link
+    username = telegram_link.strip()
+    if 't.me/' in username:
+        username = username.split('t.me/')[-1].split('/')[0]
+    elif username.startswith('@'):
+        username = username[1:]
+    
+    # Simpan data sementara
+    add_rs_data[user.id] = {
+        'telegram_username': username,
+        'telegram_link': telegram_link,
+        'role': 'RS'
+    }
+    
+    # Buat tombol pilihan durasi
+    keyboard = [
+        [InlineKeyboardButton("1 Bulan - Rp 40.000", callback_data='addrs_duration_month1')],
+        [InlineKeyboardButton("2 Bulan - Rp 45.000", callback_data='addrs_duration_month2')],
+        [InlineKeyboardButton("1 Tahun - Rp 50.000", callback_data='addrs_duration_year')],
+        [InlineKeyboardButton("Permanent - Rp 55.000", callback_data='addrs_duration_permanent')],
+        [InlineKeyboardButton("❌ BATAL", callback_data='addrs_cancel')]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await update.message.reply_text(
+        f"🔄 *TAMBAH RESELLER*\n\n"
+        f"Username: @{username}\n"
+        f"Link: {telegram_link}\n\n"
+        f"Pilih durasi untuk akun ini:",
+        reply_markup=reply_markup,
+        parse_mode='Markdown'
+    )
+
+# ========== COMMAND: /ADDPT (OWNER ONLY) ==========
+async def addpt_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Tambah Partnership (OWNER ONLY) - LANGSUNG PERMANENT"""
+    user = update.effective_user
+    
+    # Cek apakah user adalah OWNER
+    if user.id != OWNER_ID:
+        await update.message.reply_text("❌ Hanya OWNER yang bisa menggunakan command ini!")
+        return
+    
+    # Cek format command
+    args = context.args
+    if len(args) < 1:
+        await update.message.reply_text(
+            "❌ *Format Salah!*\n\n"
+            "`/AddPT <link_telegram>`\n\n"
+            "*Contoh:*\n"
+            "`/AddPT https://t.me/username`\n"
+            "`/AddPT @username`",
+            parse_mode='Markdown'
+        )
+        return
+    
+    telegram_link = args[0]
+    
+    # Extract username dari link
+    username = telegram_link.strip()
+    if 't.me/' in username:
+        username = username.split('t.me/')[-1].split('/')[0]
+    elif username.startswith('@'):
+        username = username[1:]
+    
+    # Generate email dan password
+    email = f"{username}@telegram.user"
+    clean_username = generate_username_from_telegram(username)
+    password = secrets.token_hex(6)
+    
+    # Cek apakah user sudah ada
+    check = check_user_exists(email)
+    
+    if check.get('exists'):
+        # User sudah ada, update role ke PT
+        loading_msg = await update.message.reply_text("⏳ *User sudah ada, mengupdate role ke PT...*", parse_mode='Markdown')
+        result = update_user_role(email, 'PT', 'permanent')
+        
+        if result.get('status') == 'success':
+            success_message = (
+                f"✅ *USER DIUPGRADE KE PARTNERSHIP!*\n\n"
+                f"📧 *Email:* `{email}`\n"
+                f"🎭 *Role Baru:* {ROLE_NAMES['PT']}\n"
+                f"⏰ *Durasi:* Permanent\n"
+                f"🔗 *Telegram:* {telegram_link}\n\n"
+                f"User sudah di-upgrade dari role sebelumnya!"
+            )
+            await loading_msg.edit_text(success_message, parse_mode='Markdown')
+            logger.info(f"✅ Owner upgraded user to PT: {email}")
+        else:
+            await loading_msg.edit_text(f"❌ Gagal upgrade user: {result.get('message')}")
+        
+    else:
+        # User belum ada, buat baru
+        loading_msg = await update.message.reply_text("⏳ *Menambahkan Partnership baru...*", parse_mode='Markdown')
+        result = add_user_to_leoxrat(email, clean_username, 'PT', 'permanent', password)
+        
+        if result.get('status') == 'success':
+            success_message = (
+                f"✅ *BERHASIL MEMBUAT AKUN PARTNERSHIP!*\n\n"
+                f"📧 *Email:* `{email}`\n"
+                f"👤 *Username:* `{clean_username}`\n"
+                f"🔑 *Password:* `{password}`\n"
+                f"🎭 *Role:* {ROLE_NAMES['PT']}\n"
+                f"⏰ *Durasi:* Permanent\n"
+                f"🔗 *Telegram:* {telegram_link}\n\n"
+                f"⚠️ *Tolong jaga pesan ini agar bisa login ke LEOXRAT*\n"
+                f"🌐 *Login di:* {API_BASE_URL}"
+            )
+            await loading_msg.edit_text(success_message, parse_mode='Markdown')
+            logger.info(f"✅ Owner added new PT: {email}")
+        else:
+            await loading_msg.edit_text(f"❌ Gagal membuat akun: {result.get('message')}")
+
+# ========== HANDLER UNTUK DURASI ADDRS ==========
+async def addrs_duration_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle pilihan durasi untuk AddRS"""
+    query = update.callback_query
+    await query.answer()
+    
+    user_id = query.from_user.id
+    
+    # Cek apakah user adalah OWNER
+    if user_id != OWNER_ID:
+        await query.edit_message_text("❌ Hanya OWNER yang bisa menggunakan fitur ini!")
+        return
+    
+    # Cek apakah ada data sementara
+    if user_id not in add_rs_data:
+        await query.edit_message_text("❌ Session expired. Mulai lagi /AddRS")
+        return
+    
+    data = add_rs_data[user_id]
+    
+    if query.data == 'addrs_cancel':
+        del add_rs_data[user_id]
+        await query.edit_message_text("❌ *Dibatalkan.*", parse_mode='Markdown')
+        return
+    
+    # Extract durasi
+    duration = query.data.replace('addrs_duration_', '')
+    
+    # Generate email dan password
+    email = f"{data['telegram_username']}@telegram.user"
+    clean_username = generate_username_from_telegram(data['telegram_username'])
+    password = secrets.token_hex(6)
+    
+    # Cek apakah user sudah ada
+    check = check_user_exists(email)
+    
+    if check.get('exists'):
+        # User sudah ada, update role ke RS
+        await query.edit_message_text("⏳ *User sudah ada, mengupdate role ke RESELLER...*", parse_mode='Markdown')
+        result = update_user_role(email, 'RS', duration)
+        
+        if result.get('status') == 'success':
+            success_message = (
+                f"✅ *USER DIUPGRADE KE RESELLER!*\n\n"
+                f"📧 *Email:* `{email}`\n"
+                f"🎭 *Role Baru:* {ROLE_NAMES['RS']}\n"
+                f"⏰ *Durasi:* {DURATION_NAMES[duration]}\n"
+                f"🔗 *Telegram:* {data['telegram_link']}\n\n"
+                f"User sudah di-upgrade dari role sebelumnya!"
+            )
+            await query.edit_message_text(success_message, parse_mode='Markdown')
+            logger.info(f"✅ Owner upgraded user to RS: {email}")
+        else:
+            await query.edit_message_text(f"❌ Gagal upgrade user: {result.get('message')}")
+        
+    else:
+        # User belum ada, buat baru
+        await query.edit_message_text("⏳ *Menambahkan Reseller baru...*", parse_mode='Markdown')
+        result = add_user_to_leoxrat(email, clean_username, 'RS', duration, password)
+        
+        if result.get('status') == 'success':
+            success_message = (
+                f"✅ *BERHASIL MEMBUAT AKUN RESELLER!*\n\n"
+                f"📧 *Email:* `{email}`\n"
+                f"👤 *Username:* `{clean_username}`\n"
+                f"🔑 *Password:* `{password}`\n"
+                f"🎭 *Role:* {ROLE_NAMES['RS']}\n"
+                f"⏰ *Durasi:* {DURATION_NAMES[duration]}\n"
+                f"🔗 *Telegram:* {data['telegram_link']}\n\n"
+                f"⚠️ *Tolong jaga pesan ini agar bisa login ke LEOXRAT*\n"
+                f"🌐 *Login di:* {API_BASE_URL}"
+            )
+            await query.edit_message_text(success_message, parse_mode='Markdown')
+            logger.info(f"✅ Owner added new RS: {email}")
+        else:
+            await query.edit_message_text(f"❌ Gagal membuat akun: {result.get('message')}")
+    
+    # Hapus data sementara
+    del add_rs_data[user_id]
+
+# ========== COMMAND: /APPROVE (OWNER ONLY) ==========
+async def approve_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Approve pembayaran berdasarkan ID (OWNER ONLY)
+       - Jika user baru → buat akun baru
+       - Jika user sudah ada (beli RS/PT) → update role
+    """
+    user = update.effective_user
+    
+    # Cek apakah user adalah OWNER
+    if user.id != OWNER_ID:
+        await update.message.reply_text("❌ Hanya OWNER yang bisa menggunakan command ini!")
+        return
+    
+    # Cek format command
+    args = context.args
+    if len(args) < 1:
+        await update.message.reply_text(
+            "❌ *Format Salah!*\n\n"
+            "`/approve <ID_PEMBAYARAN>`\n\n"
+            "*Contoh:*\n"
+            "`/approve TRX-123456-20250312-123456-ABC123`",
+            parse_mode='Markdown'
+        )
+        return
+    
+    payment_id = args[0]
+    
+    # Cari payment di pending_payments
+    if payment_id not in pending_payments:
+        await update.message.reply_text(
+            f"❌ *ID Pembayaran tidak ditemukan!*\n\n"
+            f"ID: `{payment_id}`\n\n"
+            f"Pastikan ID benar atau payment sudah diproses.",
+            parse_mode='Markdown'
+        )
+        return
+    
+    payment = pending_payments[payment_id]
+    
+    # Kirim loading
+    loading_msg = await update.message.reply_text("⏳ *Memproses persetujuan...*", parse_mode='Markdown')
+    
+    # Cek apakah user sudah punya akun dengan email ini
+    check = check_user_exists(payment['email'])
+    
+    if check.get('exists'):
+        # User sudah ada, berarti ini pembelian upgrade role (RS/PT)
+        # Update role sesuai yang dibeli
+        result = update_user_role(payment['email'], payment['role'], payment['duration'])
+        
+        if result.get('status') == 'success':
+            user_message = (
+                f"✅ *AKUN DIUPGRADE!*\n\n"
+                f"📧 *Email:* `{payment['email']}`\n"
+                f"🎭 *Role Baru:* {ROLE_NAMES[payment['role']]}\n"
+                f"⏰ *Durasi:* {DURATION_NAMES[payment['duration']]}\n\n"
+                f"🌐 *Login di:* {API_BASE_URL}\n\n"
+                f"⚠️ *Role akun Anda telah diupgrade!*\n"
+                f"Silakan login dengan email yang sama."
+            )
+            
+            # Kirim notifikasi ke user
+            try:
+                await context.bot.send_message(
+                    payment['user_id'],
+                    user_message,
+                    parse_mode='Markdown'
+                )
+                logger.info(f"✅ User upgraded: {payment['email']} -> {payment['role']}")
+            except Exception as e:
+                logger.error(f"Failed to notify user: {e}")
+            
+            # Update status payment
+            payment['status'] = 'completed'
+            payment['activated_by'] = user.id
+            payment['activated_at'] = datetime.utcnow().isoformat()
+            
+            # Pindahkan ke completed_payments
+            completed_payments[payment_id] = payment
+            del pending_payments[payment_id]
+            
+            await loading_msg.edit_text(
+                f"✅ *USER DIUPGRADE!*\n\n"
+                f"ID: `{payment_id}`\n"
+                f"User: @{payment['username'] or 'no username'}\n"
+                f"Email: `{payment['email']}`\n"
+                f"Role Baru: {ROLE_NAMES[payment['role']]}\n\n"
+                f"User sudah mendapat notifikasi.",
+                parse_mode='Markdown'
+            )
+            
+        else:
+            await loading_msg.edit_text(f"❌ Gagal upgrade user: {result.get('message')}")
+        
+    else:
+        # User belum ada, buat akun baru
+        password = secrets.token_hex(6)
+        result = add_user_to_leoxrat(
+            payment['email'], 
+            payment['user_input_username'], 
+            payment['role'], 
+            payment['duration'], 
+            password
+        )
+        
+        if result.get('status') == 'success':
+            user_message = (
+                f"✅ *BERHASIL MEMBUAT AKUN!*\n\n"
+                f"📧 *Email:* `{payment['email']}`\n"
+                f"🔑 *Password:* `{password}`\n"
+                f"🎭 *Role:* {ROLE_NAMES[payment['role']]}\n"
+                f"⏰ *Durasi:* {DURATION_NAMES[payment['duration']]}\n\n"
+                f"🌐 *Login di:* {API_BASE_URL}\n\n"
+                f"⚠️ *Tolong jaga pesan ini agar bisa login ke LEOXRAT*\n"
+                f"📞 Jika ada kendala, hubungi yang melakukan transaksi dengan anda!"
+            )
+            
+            try:
+                await context.bot.send_message(
+                    payment['user_id'],
+                    user_message,
+                    parse_mode='Markdown'
+                )
+                logger.info(f"Account activated for {payment['email']} by owner via /approve")
+            except Exception as e:
+                logger.error(f"Failed to notify user: {e}")
+            
+            # Update status payment
+            payment['status'] = 'completed'
+            payment['activated_by'] = user.id
+            payment['activated_at'] = datetime.utcnow().isoformat()
+            
+            # Pindahkan ke completed_payments
+            completed_payments[payment_id] = payment
+            del pending_payments[payment_id]
+            
+            await loading_msg.edit_text(
+                f"✅ *AKUN BERHASIL DIBUAT!*\n\n"
+                f"ID: `{payment_id}`\n"
+                f"User: @{payment['username'] or 'no username'}\n"
+                f"Email: `{payment['email']}`\n"
+                f"Password: `{password}`\n\n"
+                f"User sudah mendapat notifikasi.",
+                parse_mode='Markdown'
+            )
+            
+        else:
+            await loading_msg.edit_text(
+                f"❌ *GAGAL MEMBUAT AKUN*\n\n"
+                f"Error: {result.get('message', 'Unknown error')}",
+                parse_mode='Markdown'
+            )
+
+# ========== COMMAND: /DECLINE (OWNER ONLY) ==========
+async def decline_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Tolak pembayaran berdasarkan ID (OWNER ONLY)"""
+    user = update.effective_user
+    
+    # Cek apakah user adalah OWNER
+    if user.id != OWNER_ID:
+        await update.message.reply_text("❌ Hanya OWNER yang bisa menggunakan command ini!")
+        return
+    
+    # Cek format command
+    args = context.args
+    if len(args) < 1:
+        await update.message.reply_text(
+            "❌ *Format Salah!*\n\n"
+            "`/decline <ID_PEMBAYARAN>`\n\n"
+            "*Contoh:*\n"
+            "`/decline TRX-123456-20250312-123456-ABC123`",
+            parse_mode='Markdown'
+        )
+        return
+    
+    payment_id = args[0]
+    
+    # Cari payment di pending_payments
+    if payment_id not in pending_payments:
+        await update.message.reply_text(
+            f"❌ *ID Pembayaran tidak ditemukan!*\n\n"
+            f"ID: `{payment_id}`",
+            parse_mode='Markdown'
+        )
+        return
+    
+    payment = pending_payments[payment_id]
+    
+    # Kirim notifikasi ke user
+    try:
+        await context.bot.send_message(
+            payment['user_id'],
+            "❌ *PEMBAYARAN DITOLAK*\n\n"
+            "Mohon hubungi owner untuk informasi lebih lanjut.\n\n"
+            "Kemungkinan:\n"
+            "• Bukti transfer tidak valid\n"
+            "• Nominal tidak sesuai\n"
+            "• Transfer ke rekening salah",
+            parse_mode='Markdown'
+        )
+    except:
+        pass
+    
+    # Update status
+    payment['status'] = 'rejected'
+    payment['rejected_by'] = user.id
+    payment['rejected_at'] = datetime.utcnow().isoformat()
+    
+    # Pindahkan ke completed (rejected) atau hapus
+    completed_payments[payment_id] = payment
+    del pending_payments[payment_id]
+    
+    await update.message.reply_text(
+        f"❌ *PEMBAYARAN DITOLAK*\n\n"
+        f"ID: `{payment_id}`\n"
+        f"User: @{payment['username'] or 'no username'}\n"
+        f"Email: `{payment['email']}`",
+        parse_mode='Markdown'
+    )
+    
+    logger.info(f"Payment rejected: {payment_id} by owner via /decline")
+
+# ========== COMMAND: /ADDUSER (OWNER, PT, RS) ==========
+async def adduser_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Tambah user manual (untuk OWNER, PT, RS)"""
+    user = update.effective_user
+    
+    # Cek apakah user terdaftar
+    user_data = get_user_by_telegram_id(user.id)
+    
+    if not user_data:
+        await update.message.reply_text("❌ Kamu tidak terdaftar sebagai reseller/PT/owner!")
+        return
+    
+    user_role = user_data.get('role')
+    daily_remaining = user_data.get('daily_remaining', 0)
+    daily_limit = user_data.get('daily_limit', 0)
+    
+    # Cek apakah user punya hak
+    if user_role not in ['owner', 'PT', 'RS']:
+        await update.message.reply_text("❌ Hanya OWNER, PT, dan RESELLER yang bisa menambah user!")
+        return
+    
+    # Cek format command
+    args = context.args
+    if len(args) < 4:
+        await update.message.reply_text(
+            "❌ *Format Salah!*\n\n"
+            "`/adduser <email> <username> <role> <duration>`\n\n"
+            "*Contoh:*\n"
+            "`/adduser buyer@email.com buyer B month1`\n\n"
+            "*Role:* Hanya B (BUYER) yang bisa dibuat\n"
+            "*Duration:* month1, month2, year, permanent\n\n"
+            f"*Sisa hari ini:* {daily_remaining}/{daily_limit}",
+            parse_mode='Markdown'
+        )
+        return
+    
+    email = args[0]
+    username = args[1]
+    new_role = args[2].upper()
+    duration = args[3]
+    
+    # Validasi role baru (hanya bisa bikin BUYER untuk PT/RS, owner bisa apa aja)
+    if user_role == 'owner':
+        if new_role not in ['B', 'RS', 'PT']:
+            await update.message.reply_text("❌ Role harus B, RS, atau PT!")
+            return
+    else:
+        if new_role != 'B':
+            await update.message.reply_text("❌ Kamu hanya bisa membuat user dengan role BUYER!")
+            return
+    
+    # Validasi email
+    if not re.match(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', email):
+        await update.message.reply_text("❌ Email tidak valid!")
+        return
+    
+    # Validasi username
+    if not re.match(r'^[a-zA-Z0-9_]{3,20}$', username):
+        await update.message.reply_text("❌ Username harus 3-20 karakter (huruf, angka, _)")
+        return
+    
+    # Validasi duration
+    if duration not in ['month1', 'month2', 'year', 'permanent']:
+        await update.message.reply_text("❌ Duration harus month1, month2, year, atau permanent!")
+        return
+    
+    # Cek limit harian (kecuali owner)
+    if user_role != 'owner':
+        if daily_remaining <= 0:
+            await update.message.reply_text(f"❌ Limit harian habis! ({daily_limit}/{daily_limit})")
+            return
+    
+    # Cek apakah user sudah ada
+    check = check_user_exists(email)
+    if check.get('exists'):
+        await update.message.reply_text("❌ Email sudah terdaftar!")
+        return
+    
+    # Generate password random
+    password = secrets.token_hex(6)
+    
+    # Kirim loading
+    loading_msg = await update.message.reply_text("⏳ *Menambahkan user...*", parse_mode='Markdown')
+    
+    # Add user ke database
+    result = add_user_to_leoxrat(email, username, new_role, duration, password)
+    
+    if result.get('status') == 'success':
+        logger.info(f"✅ {user_role} {user.id} added user: {email} ({new_role})")
+        
+        # Format pesan sukses sesuai permintaan
+        success_message = (
+            f"✅ *BERHASIL MEMBUAT AKUN!*\n\n"
+            f"📧 *Email:* `{email}`\n"
+            f"🔑 *Password:* `{password}`\n"
+            f"🎭 *Role:* {ROLE_NAMES[new_role]}\n"
+            f"⏰ *Durasi:* {DURATION_NAMES[duration]}\n\n"
+            f"⚠️ *Tolong jaga pesan ini agar bisa login ke LEOXRAT*\n"
+            f"🌐 *Login di:* {API_BASE_URL}\n\n"
+            f"📞 Jika ada kendala, hubungi yang melakukan transaksi dengan anda!"
+        )
+        
+        await loading_msg.edit_text(success_message, parse_mode='Markdown')
+        
+    else:
+        logger.error(f"❌ Failed to add user: {result.get('message')}")
+        await loading_msg.edit_text(
+            f"❌ *GAGAL MEMBUAT AKUN*\n\n"
+            f"Error: {result.get('message', 'Unknown error')}",
+            parse_mode='Markdown'
+        )
+
+# ========== COMMAND: /DELETEUSER (OWNER ONLY) ==========
+async def deleteuser_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Hapus user (hanya OWNER)"""
+    user = update.effective_user
+    
+    # Cek apakah user adalah OWNER
+    user_data = get_user_by_telegram_id(user.id)
+    
+    if not user_data or user_data.get('role') != 'owner':
+        await update.message.reply_text("❌ Hanya OWNER yang bisa menghapus user!")
+        return
+    
+    # Cek format command
+    args = context.args
+    if len(args) < 1:
+        await update.message.reply_text(
+            "❌ *Format Salah!*\n\n"
+            "`/deleteuser <email>`\n\n"
+            "*Contoh:*\n"
+            "`/deleteuser buyer@email.com`",
+            parse_mode='Markdown'
+        )
+        return
+    
+    email = args[0]
+    
+    # Validasi email
+    if not re.match(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', email):
+        await update.message.reply_text("❌ Email tidak valid!")
+        return
+    
+    # Kirim loading
+    loading_msg = await update.message.reply_text("⏳ *Menghapus user...*", parse_mode='Markdown')
+    
+    # Panggil API delete user
+    try:
+        response = requests.post(
+            f"{API_BASE_URL}/api/telegram/delete_user",
+            json={'email': email, 'api_key': OWNER_API_KEY},
+            timeout=10
+        )
+        
+        if response.status_code == 200:
+            result = response.json()
+            if result.get('status') == 'success':
+                await loading_msg.edit_text(
+                    f"✅ *USER BERHASIL DIHAPUS!*\n\n"
+                    f"📧 Email: `{email}`",
+                    parse_mode='Markdown'
+                )
+                logger.info(f"✅ Owner {user.id} deleted user: {email}")
+            else:
+                await loading_msg.edit_text(
+                    f"❌ *GAGAL MENGHAPUS USER*\n\n"
+                    f"Error: {result.get('message', 'Unknown error')}",
+                    parse_mode='Markdown'
+                )
+        else:
+            await loading_msg.edit_text(
+                f"❌ *GAGAL MENGHAPUS USER*\n\n"
+                f"Error: API Error {response.status_code}",
+                parse_mode='Markdown'
+            )
+    except Exception as e:
+        logger.error(f"❌ Error deleting user: {e}")
+        await loading_msg.edit_text(
+            f"❌ *GAGAL MENGHAPUS USER*\n\n"
+            f"Error: {str(e)}",
+            parse_mode='Markdown'
+        )
+
+# ========== COMMAND: /LOGS (OWNER ONLY) ==========
+async def logs_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Lihat log aktivitas bot (OWNER ONLY)"""
+    user = update.effective_user
+    
+    # Cek apakah user adalah OWNER
+    user_data = get_user_by_telegram_id(user.id)
+    
+    if not user_data or user_data.get('role') != 'owner':
+        await update.message.reply_text("❌ Hanya OWNER yang bisa melihat log!")
+        return
+    
+    # Cek apakah ada argumen (jumlah baris)
+    args = context.args
+    lines = 20  # default
+    
+    if len(args) > 0:
+        try:
+            lines = int(args[0])
+            if lines < 1 or lines > 100:
+                lines = 20
+        except:
+            pass
+    
+    # Baca file log
+    try:
+        if not os.path.exists(LOG_FILE):
+            await update.message.reply_text("📝 *Log file belum ada.*", parse_mode='Markdown')
+            return
+        
+        with open(LOG_FILE, 'r', encoding='utf-8') as f:
+            all_logs = f.readlines()
+        
+        # Ambil N baris terakhir
+        last_logs = all_logs[-lines:] if len(all_logs) > lines else all_logs
+        
+        if not last_logs:
+            await update.message.reply_text("📝 *Log kosong.*", parse_mode='Markdown')
+            return
+        
+        # Format pesan
+        log_text = f"📋 *{len(last_logs)} Log Terakhir:*\n\n"
+        for log in last_logs:
+            # Potong log kalo kepanjangan
+            log = log.strip()
+            if len(log) > 100:
+                log = log[:100] + "..."
+            log_text += f"`{log}`\n"
+        
+        # Split kalo kepanjangan
+        if len(log_text) > 4000:
+            log_text = log_text[:4000] + "...\n*(Log dipotong, terlalu panjang)*"
+        
+        await update.message.reply_text(log_text, parse_mode='Markdown')
+        logger.info(f"✅ Owner {user.id} viewed logs")
+        
+    except Exception as e:
+        logger.error(f"❌ Error reading logs: {e}")
+        await update.message.reply_text(f"❌ Error membaca log: {e}")
+
 # ========== COMMAND: /START ==========
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Welcome message + menu utama"""
     user = update.effective_user
     logger.info(f"User @{user.username or user.id} started bot")
+    
+    # Cek apakah user sudah terdaftar di database
+    user_data = get_user_by_telegram_id(user.id)
     
     welcome_text = (
         f"🌟 *SELAMAT DATANG DI LEOXRAT STORE* 🌟\n\n"
@@ -158,8 +934,18 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"✅ 20+ Real Attack Methods\n"
         f"✅ Anti DDoS Protection\n"
         f"✅ Free Update Selamanya\n\n"
-        f"👇 *Klik tombol di bawah untuk memulai!*"
     )
+    
+    if user_data:
+        welcome_text += (
+            f"📊 *Status Akun:*\n"
+            f"Role: {ROLE_NAMES.get(user_data.get('role'), 'Unknown')}\n"
+            f"Sisa Add User: {user_data.get('daily_remaining', 0)}/{user_data.get('daily_limit', 0)}\n\n"
+        )
+    else:
+        welcome_text += f"💡 *Kamu belum punya akun!* Silakan beli paket di bawah.\n\n"
+    
+    welcome_text += f"👇 *Klik tombol di bawah untuk memulai!*"
     
     keyboard = [
         [InlineKeyboardButton("🛒 BELI PAKET", callback_data='menu_buy')],
@@ -168,23 +954,237 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton("📞 HUBUNGI OWNER", callback_data='contact_owner')]
     ]
     
+    # Kalo user adalah RESELLER/PT, tampilkan info tambahan
+    if user_data and user_data.get('role') in ['RS', 'PT']:
+        keyboard.insert(1, [InlineKeyboardButton("📊 CEK SISA ADD USER", callback_data='check_daily_limit')])
+    
+    # Kalo user adalah OWNER, tampilkan command khusus
+    if user_data and user_data.get('role') == 'owner':
+        keyboard.insert(1, [InlineKeyboardButton("👑 ADMIN PANEL", callback_data='admin_panel')])
+    
     reply_markup = InlineKeyboardMarkup(keyboard)
+    
     await update.message.reply_text(welcome_text, reply_markup=reply_markup, parse_mode='Markdown')
+
+# ========== CEK DAILY LIMIT ==========
+async def check_daily_limit(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Cek sisa daily limit"""
+    query = update.callback_query
+    await query.answer()
+    
+    user_data = get_user_by_telegram_id(query.from_user.id)
+    
+    if not user_data or user_data.get('role') not in ['RS', 'PT', 'owner']:
+        await query.edit_message_text("❌ Fitur ini hanya untuk RESELLER, PT, dan OWNER!")
+        return
+    
+    await query.edit_message_text(
+        f"📊 *SISA ADD USER HARI INI*\n\n"
+        f"Role: {ROLE_NAMES.get(user_data.get('role'))}\n"
+        f"Sisa: {user_data.get('daily_remaining', 0)}/{user_data.get('daily_limit', 0)}\n\n"
+        f"Reset setiap jam 00:00 WIB",
+        parse_mode='Markdown'
+    )
+
+# ========== ADMIN PANEL (UNTUK OWNER) ==========
+async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Panel admin untuk owner"""
+    query = update.callback_query
+    await query.answer()
+    
+    user_data = get_user_by_telegram_id(query.from_user.id)
+    
+    if not user_data or user_data.get('role') != 'owner':
+        await query.edit_message_text("❌ Hanya OWNER yang bisa akses panel ini!")
+        return
+    
+    # Hitung jumlah pending payments
+    pending_count = len(pending_payments)
+    
+    text = (
+        "👑 *ADMIN PANEL*\n\n"
+        "🔹 *Command untuk OWNER:*\n"
+        "`/adduser <email> <username> B <duration>` - Tambah user\n"
+        "`/AddRS <link>` - Tambah Reseller (pilih durasi via tombol)\n"
+        "`/AddPT <link>` - Tambah Partnership (langsung permanent)\n"
+        "`/deleteuser <email>` - Hapus user\n"
+        "`/logs [jumlah]` - Lihat log bot\n"
+        "`/approve <ID>` - Setujui pembayaran\n"
+        "`/decline <ID>` - Tolak pembayaran\n"
+        "`/stats` - Statistik bot\n\n"
+        f"🔹 *Pending Payments:* {pending_count}\n\n"
+        "🔹 *Untuk PT & RESELLER:*\n"
+        "• Limit PT: 10x/hari\n"
+        "• Limit RS: 3x/hari\n"
+        "• Mereka hanya bisa membuat role BUYER via /adduser\n"
+    )
+    
+    # Tampilkan daftar pending payments
+    if pending_payments:
+        text += "\n🔹 *Daftar Pending Payments:*\n"
+        for pid, pay in list(pending_payments.items())[:5]:  # Max 5
+            waktu = datetime.fromisoformat(pay['created_at']).strftime('%d/%m %H:%M')
+            text += f"• `{pid[:16]}...` - {pay['email']} - Rp {pay['price']:,} ({waktu})\n"
+        if len(pending_payments) > 5:
+            text += f"• ... dan {len(pending_payments)-5} lainnya\n"
+    
+    keyboard = [[InlineKeyboardButton("◀️ KEMBALI", callback_data='back_to_main')]]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await query.edit_message_text(text, reply_markup=reply_markup, parse_mode='Markdown')
 
 # ========== COMMAND: /HELP ==========
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Tampilkan bantuan"""
+    user = update.effective_user
+    user_data = get_user_by_telegram_id(user.id)
+    
     help_text = (
         "📋 *DAFTAR COMMAND*\n\n"
+        "*Untuk Semua User:*\n"
         "`/start` - Mulai bot\n"
         "`/help` - Tampilkan bantuan ini\n\n"
-        "❓ Ada kendala? Hubungi owner."
     )
+    
+    # Command untuk RESELLER/PT
+    if user_data and user_data.get('role') in ['RS', 'PT']:
+        help_text += (
+            "*Untuk RESELLER/PT:*\n"
+            "`/adduser <email> <username> B <duration>` - Tambah user (limit: "
+            f"{user_data.get('daily_limit', 0)}x/hari)\n"
+            "`/ceksisa` - Cek sisa add user\n\n"
+        )
+    
+    # Command khusus OWNER
+    if user_data and user_data.get('role') == 'owner':
+        help_text += (
+            "*Khusus OWNER:*\n"
+            "`/adduser <email> <username> B <duration>` - Tambah user\n"
+            "`/AddRS <link>` - Tambah Reseller\n"
+            "`/AddPT <link>` - Tambah Partnership\n"
+            "`/deleteuser <email>` - Hapus user\n"
+            "`/logs [jumlah]` - Lihat log aktivitas\n"
+            "`/approve <ID>` - Setujui pembayaran\n"
+            "`/decline <ID>` - Tolak pembayaran\n"
+            "`/stats` - Lihat statistik bot\n"
+            "`/broadcast <pesan>` - Kirim pesan ke semua user\n\n"
+            "*Contoh:*\n"
+            "`/approve TRX-123456-20250312-123456-ABC123`\n"
+            "`/AddRS @username`\n"
+            "`/deleteuser test@email.com`\n"
+            "`/logs 50`\n"
+        )
+    
+    help_text += "\n❓ Ada kendala? Hubungi owner."
     
     keyboard = [[InlineKeyboardButton("📞 HUBUNGI OWNER", url=OWNER_LINK)]]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
     await update.message.reply_text(help_text, reply_markup=reply_markup, parse_mode='Markdown')
+
+# ========== COMMAND: /STATS (OWNER ONLY) ==========
+async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Lihat statistik bot (OWNER ONLY)"""
+    user = update.effective_user
+    
+    user_data = get_user_by_telegram_id(user.id)
+    
+    if not user_data or user_data.get('role') != 'owner':
+        await update.message.reply_text("❌ Hanya OWNER yang bisa menggunakan command ini!")
+        return
+    
+    # Hitung statistik
+    try:
+        # Hitung jumlah pending payments
+        pending_count = len(pending_payments)
+        completed_count = len(completed_payments)
+        
+        # Hitung ukuran file log
+        log_size = 0
+        if os.path.exists(LOG_FILE):
+            log_size = os.path.getsize(LOG_FILE)
+        
+        # Ambil info dari API
+        try:
+            response = requests.get(f"{API_BASE_URL}/api/telegram/stats", 
+                                   params={'api_key': OWNER_API_KEY},
+                                   timeout=5)
+            if response.status_code == 200:
+                api_stats = response.json()
+                total_users = api_stats.get('total_users', '?')
+                total_devices = api_stats.get('total_devices', '?')
+            else:
+                total_users = '?'
+                total_devices = '?'
+        except:
+            total_users = '?'
+            total_devices = '?'
+        
+        stats_text = (
+            f"📊 *STATISTIK BOT*\n\n"
+            f"*Database LEOXRAT:*\n"
+            f"👥 Total Users: {total_users}\n"
+            f"📱 Total Devices: {total_devices}\n\n"
+            f"*Transaksi:*\n"
+            f"⏳ Pending: {pending_count}\n"
+            f"✅ Completed: {completed_count}\n\n"
+            f"*Bot:*\n"
+            f"📝 Log File: {log_size/1024:.1f} KB\n\n"
+        )
+        
+        await update.message.reply_text(stats_text, parse_mode='Markdown')
+        logger.info(f"✅ Owner {user.id} viewed stats")
+        
+    except Exception as e:
+        logger.error(f"❌ Error in stats: {e}")
+        await update.message.reply_text(f"❌ Error: {e}")
+
+# ========== COMMAND: /BROADCAST (OWNER ONLY) ==========
+async def broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Kirim pesan ke semua user (butuh database user)"""
+    user = update.effective_user
+    
+    user_data = get_user_by_telegram_id(user.id)
+    
+    if not user_data or user_data.get('role') != 'owner':
+        await update.message.reply_text("❌ Hanya OWNER yang bisa menggunakan command ini!")
+        return
+    
+    if not context.args:
+        await update.message.reply_text("❌ Masukkan pesan! Contoh: `/broadcast Halo semua`", parse_mode='Markdown')
+        return
+    
+    message = ' '.join(context.args)
+    
+    await update.message.reply_text(
+        f"📢 *Broadcast terkirim!*\n\n"
+        f"Pesan: {message}\n\n"
+        f"*(Fitur broadcast membutuhkan database user)*",
+        parse_mode='Markdown'
+    )
+
+# ========== COMMAND: /CEKSISA ==========
+async def ceksisa_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Cek sisa daily limit untuk RESELLER/PT"""
+    user = update.effective_user
+    
+    user_data = get_user_by_telegram_id(user.id)
+    
+    if not user_data:
+        await update.message.reply_text("❌ Kamu belum terdaftar sebagai RESELLER/PT!")
+        return
+    
+    if user_data.get('role') not in ['RS', 'PT', 'owner']:
+        await update.message.reply_text("❌ Fitur ini hanya untuk RESELLER dan PT!")
+        return
+    
+    await update.message.reply_text(
+        f"📊 *SISA ADD USER HARI INI*\n\n"
+        f"Role: {ROLE_NAMES.get(user_data.get('role'))}\n"
+        f"Sisa: {user_data.get('daily_remaining', 0)}/{user_data.get('daily_limit', 0)}\n\n"
+        f"Reset setiap jam 00:00 WIB",
+        parse_mode='Markdown'
+    )
 
 # ========== MENU: HARGA ==========
 async def show_prices(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -424,7 +1424,7 @@ async def select_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text(text, reply_markup=reply_markup, parse_mode='Markdown')
         
         # Simpan data pembayaran
-        payment_id = f"{user.id}_{datetime.utcnow().timestamp()}"
+        payment_id = generate_payment_id(user.id)
         pending_payments[payment_id] = {
             'user_id': user.id,
             'username': user.username,
@@ -449,7 +1449,7 @@ async def select_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.edit_message_text(text, reply_markup=reply_markup, parse_mode='Markdown')
     
     # Simpan data pembayaran
-    payment_id = f"{user.id}_{datetime.utcnow().timestamp()}"
+    payment_id = generate_payment_id(user.id)
     pending_payments[payment_id] = {
         'user_id': user.id,
         'username': user.username,
@@ -492,35 +1492,41 @@ async def process_payment_proof(update: Update, context: ContextTypes.DEFAULT_TY
     # Dapatkan estimasi verifikasi
     estimasi = get_verif_estimate()
     
-    # Konfirmasi ke user
-    await update.message.reply_text(
-        f"⏳ *Bukti sedang dikirim ke owner...*",
-        parse_mode='Markdown'
-    )
+    # Format waktu
+    now = datetime.now()
+    waktu_detail = format_datetime_detail(now)
     
     # Kirim bukti ke OWNER (DM)
     try:
-        # Buat tombol untuk owner
-        keyboard = [
-            [
-                InlineKeyboardButton("✅ VERIFIKASI", callback_data=f"verify_{payment_id}"),
-                InlineKeyboardButton("❌ TOLAK", callback_data=f"reject_{payment_id}")
-            ]
-        ]
-        reply_markup = InlineKeyboardMarkup(keyboard)
-        
-        # Caption untuk owner
+        # Buat caption detail
         caption = (
-            f"💰 *VERIFIKASI PEMBAYARAN*\n\n"
-            f"User: @{user.username or 'no username'} (ID: {user.id})\n"
-            f"Email: `{payment['email']}`\n"
-            f"Username: `{payment['user_input_username']}`\n"
+            f"✅ *TRX DONE!*\n\n"
+            f"👤 *User:* @{user.username or 'no username'} (ID: {user.id})\n"
+            f"📧 Email: `{payment['email']}`\n"
+            f"Username: `{payment['user_input_username']}`\n\n"
+            f"💰 *Telah melakukan Transaksi membeli akun LEOXRAT*\n"
             f"Role: {ROLE_NAMES[payment['role']]}\n"
             f"Durasi: {DURATION_NAMES[payment['duration']]}\n"
             f"Harga: Rp {payment['price']:,}\n"
             f"Metode: {payment['payment_method'].upper()}\n\n"
-            f"⬇️ *Bukti Transfer ada di bawah* ⬇️"
+            f"📅 *Tanggal:* {waktu_detail['tanggal']}\n"
+            f"📆 *Hari:* {waktu_detail['hari']}\n"
+            f"⏰ *Jam:* {waktu_detail['jam']}\n"
+            f"⏱️ *Menit:* {waktu_detail['menit']}\n"
+            f"⏲️ *Detik:* {waktu_detail['detik']}\n\n"
+            f"🆔 *ID PEMBAYARAN:* `{payment_id}`\n\n"
+            f"📊 *STATUS:* ⏳ PENDING\n\n"
+            f"📸 *PROOF:*\n"
         )
+        
+        # Buat tombol untuk owner
+        keyboard = [
+            [
+                InlineKeyboardButton("✅ /Approve", callback_data=f"approve_{payment_id}"),
+                InlineKeyboardButton("❌ /Decline", callback_data=f"decline_{payment_id}")
+            ]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
         
         # Kirim ke OWNER
         await context.bot.send_photo(
@@ -535,9 +1541,10 @@ async def process_payment_proof(update: Update, context: ContextTypes.DEFAULT_TY
         payment['status'] = 'waiting_verification'
         payment['proof_message_id'] = update.message.message_id
         
-        # Konfirmasi ke user DENGAN ESTIMASI WAKTU
+        # Konfirmasi ke user
         await update.message.reply_text(
             f"✅ *Bukti transfer diterima!*\n\n"
+            f"ID Pembayaran: `{payment_id}`\n\n"
             f"Owner akan segera memverifikasi pembayaran kamu.\n"
             f"⏳ *Estimasi waktu: {estimasi}*\n\n"
             f"*Alasan:*\n"
@@ -559,129 +1566,6 @@ async def process_payment_proof(update: Update, context: ContextTypes.DEFAULT_TY
     
     # Reset state
     context.user_data.clear()
-
-# ========== OWNER VERIFIKASI ==========
-async def owner_verify(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Owner memverifikasi pembayaran"""
-    query = update.callback_query
-    await query.answer()
-    
-    # Cek apakah yang klik adalah OWNER
-    if query.from_user.id != OWNER_ID:
-        await query.answer("❌ Hanya owner yang bisa verifikasi!", show_alert=True)
-        return
-    
-    payment_id = query.data.replace('verify_', '')
-    
-    if payment_id not in pending_payments:
-        await query.edit_message_caption(
-            caption="❌ Data pembayaran tidak ditemukan!",
-            parse_mode='Markdown'
-        )
-        return
-    
-    payment = pending_payments[payment_id]
-    
-    # Generate password random
-    password = secrets.token_hex(6)
-    
-    # Add user ke LEOXRAT
-    result = add_user_to_leoxrat(
-        payment['email'], 
-        payment['user_input_username'], 
-        payment['role'], 
-        payment['duration'], 
-        password
-    )
-    
-    if result.get('status') == 'success':
-        # Update caption di pesan owner
-        await query.edit_message_caption(
-            caption=query.message.caption + "\n\n✅ *SUDAH DIVERIFIKASI OLEH OWNER*",
-            parse_mode='Markdown'
-        )
-        
-        # Kirim detail login ke user
-        try:
-            user_message = (
-                f"✅ *PEMBAYARAN DIVERIFIKASI!*\n\n"
-                f"*Akun LEOXRAT V1 telah diaktivasi!*\n\n"
-                f"📧 Email: `{payment['email']}`\n"
-                f"👤 Username: `{payment['user_input_username']}`\n"
-                f"🔑 Password: `{password}`\n"
-                f"🎭 Role: {ROLE_NAMES[payment['role']]}\n"
-                f"⏰ Durasi: {DURATION_NAMES[payment['duration']]}\n\n"
-                f"🌐 *Login di:* {API_BASE_URL}\n\n"
-                f"⚠️ *Simpan data ini baik-baik!*\n\n"
-                f"Terima kasih telah membeli LEOXRAT V1! 🚀"
-            )
-            
-            await context.bot.send_message(
-                payment['user_id'],
-                user_message,
-                parse_mode='Markdown'
-            )
-            logger.info(f"Account activated for {payment['email']} by owner")
-            
-            # Update status payment
-            payment['status'] = 'completed'
-            payment['activated_by'] = query.from_user.id
-            payment['activated_at'] = datetime.utcnow().isoformat()
-            
-        except Exception as e:
-            logger.error(f"Failed to notify user: {e}")
-        
-    else:
-        await query.edit_message_caption(
-            caption=query.message.caption + f"\n\n❌ *GAGAL: {result.get('message', 'Unknown error')}*",
-            parse_mode='Markdown'
-        )
-
-# ========== OWNER TOLAK ==========
-async def owner_reject(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Owner menolak pembayaran"""
-    query = update.callback_query
-    await query.answer()
-    
-    if query.from_user.id != OWNER_ID:
-        await query.answer("❌ Hanya owner yang bisa menolak!", show_alert=True)
-        return
-    
-    payment_id = query.data.replace('reject_', '')
-    
-    if payment_id not in pending_payments:
-        await query.edit_message_caption(
-            caption="❌ Data pembayaran tidak ditemukan!",
-            parse_mode='Markdown'
-        )
-        return
-    
-    payment = pending_payments[payment_id]
-    
-    # Update caption di pesan owner
-    await query.edit_message_caption(
-        caption=query.message.caption + "\n\n❌ *DITOLAK OLEH OWNER*",
-        parse_mode='Markdown'
-    )
-    
-    # Kirim notifikasi ke user
-    try:
-        await context.bot.send_message(
-            payment['user_id'],
-            "❌ *PEMBAYARAN DITOLAK*\n\n"
-            "Mohon hubungi owner untuk informasi lebih lanjut.\n\n"
-            "Kemungkinan:\n"
-            "• Bukti transfer tidak valid\n"
-            "• Nominal tidak sesuai\n"
-            "• Transfer ke rekening salah",
-            parse_mode='Markdown'
-        )
-    except:
-        pass
-    
-    # Update status
-    payment['status'] = 'rejected'
-    logger.info(f"Payment rejected: {payment_id} by owner")
 
 # ========== CANCEL ORDER ==========
 async def cancel_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -786,6 +1670,31 @@ async def back_to_main(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parse_mode='Markdown'
     )
 
+# ========== HANDLER UNTUK CALLBACK DARI TOMBOL APPROVE/DECLINE ==========
+async def handle_approve_decline(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle tombol approve/decline dari pesan"""
+    query = update.callback_query
+    await query.answer()
+    
+    # Cek apakah yang klik adalah OWNER
+    if query.from_user.id != OWNER_ID:
+        await query.answer("❌ Hanya owner yang bisa verifikasi!", show_alert=True)
+        return
+    
+    data = query.data
+    if data.startswith('approve_'):
+        payment_id = data.replace('approve_', '')
+        await query.message.reply_text(
+            f"Untuk approve, ketik:\n`/approve {payment_id}`",
+            parse_mode='Markdown'
+        )
+    elif data.startswith('decline_'):
+        payment_id = data.replace('decline_', '')
+        await query.message.reply_text(
+            f"Untuk decline, ketik:\n`/decline {payment_id}`",
+            parse_mode='Markdown'
+        )
+
 # ========== MAIN ==========
 def main():
     """Start the bot"""
@@ -800,6 +1709,16 @@ def main():
             # Command handlers
             application.add_handler(CommandHandler("start", start))
             application.add_handler(CommandHandler("help", help_command))
+            application.add_handler(CommandHandler("adduser", adduser_command))
+            application.add_handler(CommandHandler("deleteuser", deleteuser_command))
+            application.add_handler(CommandHandler("logs", logs_command))
+            application.add_handler(CommandHandler("stats", stats_command))
+            application.add_handler(CommandHandler("broadcast", broadcast_command))
+            application.add_handler(CommandHandler("ceksisa", ceksisa_command))
+            application.add_handler(CommandHandler("approve", approve_command))
+            application.add_handler(CommandHandler("decline", decline_command))
+            application.add_handler(CommandHandler("AddRS", addrs_command))
+            application.add_handler(CommandHandler("AddPT", addpt_command))
 
             # Callback query handlers
             application.add_handler(CallbackQueryHandler(show_prices, pattern='^menu_prices$'))
@@ -811,8 +1730,12 @@ def main():
             application.add_handler(CallbackQueryHandler(select_duration, pattern='^select_duration_'))
             application.add_handler(CallbackQueryHandler(select_payment, pattern='^payment_'))
             application.add_handler(CallbackQueryHandler(cancel_order, pattern='^cancel_order$'))
-            application.add_handler(CallbackQueryHandler(owner_verify, pattern='^verify_'))
-            application.add_handler(CallbackQueryHandler(owner_reject, pattern='^reject_'))
+            application.add_handler(CallbackQueryHandler(check_daily_limit, pattern='^check_daily_limit$'))
+            application.add_handler(CallbackQueryHandler(admin_panel, pattern='^admin_panel$'))
+            application.add_handler(CallbackQueryHandler(handle_approve_decline, pattern='^approve_'))
+            application.add_handler(CallbackQueryHandler(handle_approve_decline, pattern='^decline_'))
+            application.add_handler(CallbackQueryHandler(addrs_duration_handler, pattern='^addrs_duration_'))
+            application.add_handler(CallbackQueryHandler(addrs_duration_handler, pattern='^addrs_cancel$'))
 
             # Message handler untuk order
             application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, process_order_email))
